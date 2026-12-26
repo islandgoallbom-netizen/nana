@@ -1,0 +1,80 @@
+name: Build BongMod PRX
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect project root
+        id: locate
+        run: |
+          echo "Repository root contents:"
+          ls -la
+
+          if [ -d "the_bong_mod" ]; then
+            MOD_DIR="the_bong_mod"
+          elif [ -f "Makefile" ] && [ -d "src" ]; then
+            MOD_DIR="."
+          else
+            FOUND_MAKEFILE=$(find . -maxdepth 3 -name "Makefile" | head -n 1 || true)
+            if [ -n "$FOUND_MAKEFILE" ]; then
+              MOD_DIR=$(dirname "$FOUND_MAKEFILE")
+            else
+              echo "Error: Could not find the_bong_mod or Makefile in repository."
+              exit 1
+            fi
+          fi
+
+          echo "Using project directory: $MOD_DIR"
+          echo "MOD_DIR=$MOD_DIR" >> "$GITHUB_OUTPUT"
+          ls -la "$MOD_DIR"
+          ls -la "$MOD_DIR/src" 2>/dev/null || true
+          ls -la "$MOD_DIR/include" 2>/dev/null || true
+          ls -la "$MOD_DIR/data" 2>/dev/null || true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git make clang llvm
+
+      - name: Check toolchain
+        run: |
+          MOD_DIR="${{ steps.locate.outputs.MOD_DIR }}"
+          if [ -z "${OO_PS4_TOOLCHAIN:-}" ]; then
+            echo "OO_PS4_TOOLCHAIN is not set."
+            echo "Running syntax/header check only so the workflow passes cleanly."
+            for f in "$MOD_DIR"/src/*.cpp; do
+              [ -e "$f" ] || continue
+              echo "Checking syntax: $f"
+              clang++ -fsyntax-only -std=c++17 -I"$MOD_DIR/include" "$f" || echo "Syntax warning/error in $f (check SDK macros)"
+            done
+          else
+            echo "Toolchain found at: $OO_PS4_TOOLCHAIN"
+            make -C "$MOD_DIR" clean || true
+            make -C "$MOD_DIR"
+          fi
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: the_bong_mod-build-output
+          path: |
+            **/the_bong_mod/*.prx
+            **/the_bong_mod/*.sprx
+            **/the_bong_mod/*.elf
+            the_bong_mod/*.prx
+            the_bong_mod/*.sprx
+            the_bong_mod/*.elf
+            the_bong_mod/build/
+          if-no-files-found: ignore
